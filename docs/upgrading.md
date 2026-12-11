@@ -78,6 +78,34 @@ If a kit change breaks your repo:
 
 ## Migration notes
 
+### 2026-12-11 — faster language jobs, and checks that now really run
+
+Some repos will see findings they did not see before:
+
+- **`exception-swallow` finds handlers that span several lines**, such as
+  `except Exception:` with `pass` on the next line. It blocks, as the one-line
+  form always did. If the empty handler is right, put a comment inside it that
+  says why. The word `author` no longer counts as an auth bypass.
+- **commitlint and markdownlint now run in every repo.** In most repos they
+  could not find their config. Both stay advisory. To use your own rules, add
+  `.github/commitlint.config.mjs` or `.github/.markdownlint.json`.
+- **The npm dependency checks read only dependency tables.** A new
+  `package.json` script can no longer block a PR as an unknown package, and
+  names with a dot (`socket.io`) are now checked.
+
+Faster:
+
+- **ESLint and tsc run at the same time**, in one step named
+  `Lint (ESLint) + type check (tsc)`.
+- **No GitHub package cache for npm/yarn/pnpm on self-hosted runners.** There
+  it took longer than the download it replaced. GitHub-hosted runners keep it.
+- **pip-audit is skipped on a PR that changes no dependency file**, when
+  `vuln-delta-only` is on (the default). Such a PR cannot add a vulnerability.
+  Nightly and push runs still audit.
+
+Every job now has a time limit: 60 minutes for language, Docker and
+attestation jobs, 30 for `Checks`, 10 to 15 for the rest.
+
 ### 2026-11-19 — choose which branches get the full secret scan
 
 - **New input `secret-scan-full-branches`.** A comma-separated list of base

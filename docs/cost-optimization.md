@@ -13,6 +13,8 @@ lists the safe levers — none removes a check or reduces coverage.
 | **One job per language** | Each language workflow is one job: dependencies install once, then lint, type-check, security, audit, tests and build run as steps. Python went from 6 jobs to 1, TypeScript from 8 to 1. |
 | **`detect` on GitHub-hosted** | Every other job waits for `detect`, so it must not wait in the self-hosted queue. It absorbed the old `preflight` job, which was hosted already: still one billed minute. |
 | **Tests on the selected runner** | `test-os` defaults to the resolved `runner`. Before, tests always went to GitHub-hosted `ubuntu-latest`, even for self-hosted consumers. |
+| **No GitHub package cache on self-hosted** | `setup-node` caches npm/yarn/pnpm on GitHub-hosted runners only. From a self-hosted pool it moved ~200 MB per job over the internet link and was ~30 s slower than no cache. |
+| **Time limits** | Every job has `timeout-minutes`, so a hung scan cannot hold a runner for GitHub's 6 hour default. |
 | **`docs-only` short-circuit** | When a PR/push changes only markdown/docs/text/images, the expensive per-language + AI + dependency jobs skip and `gate-passed` still reports success — so wrappers need no `paths-ignore` on `pull_request`. Conservative: code/lockfiles/configs/workflows are never "docs"; secret-scanning still runs. |
 | **Artifact retention** (`artifact-retention-days`, default 7) | SBOM / compliance-evidence uploads expire in 7 days instead of GitHub's 90, curbing Actions-storage growth. |
 | **Nightly attestation** (`attestation-frequency: nightly`, default) | Scorecard / SBOM / Sigstore run once daily, not per-commit (~$80–100/mo saved). Keep the default. The examples schedule it at 21:47 UTC (03:17 IST), outside working hours, so it does not compete with PRs for runners. |
@@ -36,8 +38,8 @@ part of normal maintenance (the `examples/` wrappers already include them).
 ## Self-hosted runner pool (on-prem) — what the pool owner can add
 
 The kit works without any of these. Each one removes repeated downloads from
-every job. Ephemeral runner pods (ARC) start empty, so today every job fetches
-its tools and packages again over the internet link.
+every job. Ephemeral runner pods (ARC) start empty, so every job fetches
+its packages, and any tool the image lacks, again over the internet link.
 
 | Lever | How | What it removes |
 | --- | --- | --- |
