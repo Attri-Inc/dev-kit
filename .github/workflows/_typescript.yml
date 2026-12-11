@@ -159,7 +159,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-          cache: ${{ steps.d.outputs.pm }}
+          # GitHub-hosted only. From a self-hosted pool this cache costs more
+          # than it saves: ~200 MB down to speed up the install by ~15 s, and
+          # ~200 MB up on a miss (measured: ~30 s slower per job than no cache).
+          cache: ${{ runner.environment == 'github-hosted' && steps.d.outputs.pm || '' }}
+          package-manager-cache: false
       # No `corepack enable`: pnpm/action-setup already put the repo's pnpm on
       # PATH, and corepack's shim breaks pnpm 11+ ("Cannot find module
       # .../bin/pnpm.cjs").

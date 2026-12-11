@@ -893,3 +893,10 @@ TOML
   # trufflehog cache + install only when trufflehog will run
   grep -A1 'name: Cache trufflehog binary' "$A" | grep -q "steps.strat.outputs.trufflehog == 'true'"
 }
+
+@test "_typescript.yml uses the GitHub package cache on GitHub-hosted runners only" {
+  T="$ROOT/.github/workflows/_typescript.yml"
+  grep -qF "cache: \${{ runner.environment == 'github-hosted' && steps.d.outputs.pm || '' }}" "$T"
+  # Without this, setup-node turns the npm cache back on by itself.
+  grep -q '^ *package-manager-cache: false$' "$T"
+}
