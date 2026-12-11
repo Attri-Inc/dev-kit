@@ -922,3 +922,29 @@ print(next(s["run"] for s in steps if s.get("name", "").startswith("Lint (ESLint
   run step 0 1 false false; [ "$status" -eq 0 ]; [[ "$output" != *tsc-ran* ]]    # no tsconfig: no tsc
   cd "$ROOT"; rm -rf "$work"
 }
+
+@test "_python.yml skips pip-audit only on a PR that changes no dependency file" {
+  P="$ROOT/.github/workflows/_python.yml"
+  # Run the real skip block on a real repo; AUDIT means it did not skip.
+  BLOCK="$(sed -n "/^ *DEP_FILES=/,/^ *fi$/p" "$P")"
+  [ -n "$BLOCK" ]
+  work="$(mktemp -d)"; cd "$work"
+  git init -q -b main .
+  git config user.email t@example.com; git config user.name t
+  mkdir src; echo a > src/a.py; echo requests > requirements.txt
+  git add .; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+  audit() { DELTA_ONLY="$1" EVENT="$2" GITHUB_BASE_REF="$3" bash -c "set -uo pipefail; $BLOCK"$'\necho AUDIT'; }
+  echo b > src/a.py; git commit -qam code
+  run audit true pull_request main;      [[ "$output" != *AUDIT* ]]
+  run audit false pull_request main;     [[ "$output" == *AUDIT* ]]   # delta mode off
+  run audit true schedule '';            [[ "$output" == *AUDIT* ]]   # nightly
+  run audit true pull_request missing;   [[ "$output" == *AUDIT* ]]   # base unknown: fail safe
+  for f in requirements.txt reqs/dev.in uv.lock app/pyproject.toml setup.py setup.cfg Pipfile Pipfile.lock; do
+    git checkout -qB t main; mkdir -p "$(dirname "$f")"; echo x >> "$f"; git add .; git commit -qm "$f"
+    run audit true pull_request main;    [[ "$output" == *AUDIT* ]] || { echo "skipped on $f"; false; }
+  done
+  # A manifest renamed away still counts as changed.
+  git checkout -qB t origin/main; git mv requirements.txt notes.md; git commit -qm mv
+  run audit true pull_request main;      [[ "$output" == *AUDIT* ]]
+  cd "$ROOT"; rm -rf "$work"
+}
