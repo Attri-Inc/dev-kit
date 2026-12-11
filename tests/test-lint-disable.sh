@@ -35,7 +35,7 @@ if [ -s "$stderr_log" ]; then
   echo "── end stderr ──"
 fi
 rm -f "$stderr_log" "$files_list"
-if [ "$rc" -ne 0 ] || [ -z "$output" ] || ! printf '%s' "$output" | head -c1 | grep -q '{'; then
+if [ "$rc" -ne 0 ] || [ -z "$output" ] || [ "${output:0:1}" != '{' ]; then
   echo "FAIL: scan.sh did not produce JSON. exit=$rc"
   echo "── raw output below ──"
   printf '%s\n' "$output"
