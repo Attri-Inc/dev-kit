@@ -51,6 +51,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.test-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       # fetch-depth: 0 so the diff-coverage gate can find the PR merge-base.
       - uses: actions/checkout@v7

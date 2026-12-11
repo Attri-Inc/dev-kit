@@ -36,7 +36,7 @@ BLOCKED=(
 )
 
 for pat in "${BLOCKED[@]}"; do
-  if echo "$cmd" | grep -qE "$pat"; then
+  if grep -qE -e "$pat" <<< "$cmd"; then
     cat <<JSON
 {"continue": false, "stopReason": "Refusing dangerous Bash: matches '$pat' in '$cmd'. If genuinely needed, run manually outside Claude Code."}
 JSON

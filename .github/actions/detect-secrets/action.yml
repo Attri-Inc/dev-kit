@@ -76,6 +76,10 @@ runs:
         else
           echo "trufflehog=false" >> "$GITHUB_OUTPUT"
         fi
+        # A runner image that ships the pinned trufflehog needs no cached copy.
+        if [ "$(trufflehog --version 2>&1 | awk '{print $2}')" = "3.83.7" ]; then
+          echo "trufflehog-baked=true" >> "$GITHUB_OUTPUT"
+        fi
         # detect-secrets file scope. A PR into a branch listed in
         # full-scan-branches, and any non-PR run, scans every file. Any other
         # PR scans only the files it adds or changes: a new secret can only
@@ -98,7 +102,7 @@ runs:
 
     # Only when trufflehog will run: the cache is a 35 MB download per job.
     - name: Cache trufflehog binary
-      if: steps.strat.outputs.trufflehog == 'true'
+      if: steps.strat.outputs.trufflehog == 'true' && steps.strat.outputs.trufflehog-baked != 'true'
       uses: actions/cache@v6
       with:
         path: /opt/trufflehog

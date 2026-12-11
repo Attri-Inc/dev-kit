@@ -59,6 +59,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.test-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       FIRST: ${{ strategy.job-index == 0 }}
     steps:
@@ -159,7 +160,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
-          cache: ${{ steps.d.outputs.pm }}
+          # GitHub-hosted only. From a self-hosted pool this cache costs more
+          # than it saves: ~200 MB down to speed up the install by ~15 s, and
+          # ~200 MB up on a miss (measured: ~30 s slower per job than no cache).
+          cache: ${{ runner.environment == 'github-hosted' && steps.d.outputs.pm || '' }}
+          package-manager-cache: false
       # No `corepack enable`: pnpm/action-setup already put the repo's pnpm on
       # PATH, and corepack's shim breaks pnpm 11+ ("Cannot find module
       # .../bin/pnpm.cjs").
@@ -186,30 +191,51 @@ jobs:
         uses: Attri-Inc/dev-kit/.github/actions/js-codegen@main
 
       # ── Checks that need node_modules ──
-      # Prefer the project's own `lint` script, so the repo's pinned ESLint
-      # version + config are used (ESLint 8 legacy config and ESLint 9 flat
-      # config alike). Fall back to `eslint .` only if no script exists.
-      - name: Lint (ESLint)
-        if: ${{ !cancelled() && env.FIRST == 'true' && steps.d.outputs.use-biome != 'true' && steps.install.outcome == 'success' }}
+      # ESLint and tsc run at the same time: neither writes files the other
+      # reads. Tests stay after them, because coverage output in the tree could
+      # be linted. tsc's output is held back and printed after ESLint's.
+      - name: Lint (ESLint) + type check (tsc)
+        if: ${{ !cancelled() && env.FIRST == 'true' && steps.install.outcome == 'success' && (steps.d.outputs.use-biome != 'true' || steps.d.outputs.has-tsconfig == 'true') }}
         shell: bash
         env:
           PM: ${{ steps.d.outputs.pm }}
+          USE_BIOME: ${{ steps.d.outputs.use-biome }}
+          HAS_TSCONFIG: ${{ steps.d.outputs.has-tsconfig }}
         run: |
-          HAS_LINT=$(jq -r '.scripts.lint // empty' package.json 2>/dev/null)
-          if [ -n "$HAS_LINT" ]; then
-            echo "::notice::Running consumer's \`$PM run lint\` (script: $HAS_LINT)"
-            case "$PM" in
-              pnpm) pnpm run lint ;;
-              yarn) yarn lint ;;
-              npm)  npm run lint ;;
-            esac
-          else
-            echo "::notice::No \`lint\` npm script — falling back to \`npx eslint .\`"
-            npx --yes eslint .
+          # Prefer the project's own `lint` script, so the repo's pinned ESLint
+          # version + config are used (ESLint 8 legacy config and ESLint 9 flat
+          # config alike). Fall back to `eslint .` only if no script exists.
+          lint() {
+            HAS_LINT=$(jq -r '.scripts.lint // empty' package.json 2>/dev/null)
+            if [ -n "$HAS_LINT" ]; then
+              echo "::notice::Running consumer's \`$PM run lint\` (script: $HAS_LINT)"
+              case "$PM" in
+                pnpm) pnpm run lint ;;
+                yarn) yarn lint ;;
+                npm)  npm run lint ;;
+              esac
+            else
+              echo "::notice::No \`lint\` npm script — falling back to \`npx eslint .\`"
+              npx --yes eslint .
+            fi
+          }
+
+          FAILED=0 TSC_PID="" TSC_LOG="$(mktemp)"
+          if [ "$HAS_TSCONFIG" = true ]; then
+            npx --no-install tsc --noEmit > "$TSC_LOG" 2>&1 &
+            TSC_PID=$!
           fi
-      - name: Type check (tsc)
-        if: ${{ !cancelled() && env.FIRST == 'true' && steps.d.outputs.has-tsconfig == 'true' && steps.install.outcome == 'success' }}
-        run: npx --no-install tsc --noEmit
+          if [ "$USE_BIOME" != true ]; then
+            echo "── ESLint ──"
+            lint || { FAILED=1; echo "::error::Lint (ESLint) failed."; }
+          fi
+          if [ -n "$TSC_PID" ]; then
+            TSC_OK=true; wait "$TSC_PID" || TSC_OK=false
+            echo "── tsc ──"
+            cat "$TSC_LOG"
+            [ "$TSC_OK" = true ] || { FAILED=1; echo "::error::Type check (tsc) failed."; }
+          fi
+          exit "$FAILED"
       - name: Dependency vulns (audit)
         if: ${{ !cancelled() && env.FIRST == 'true' && inputs.run-medium == 'true' && steps.install.outcome == 'success' }}
         continue-on-error: ${{ inputs.fail-on != 'critical' }}

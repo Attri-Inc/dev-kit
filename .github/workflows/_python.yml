@@ -96,6 +96,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.test-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       # `uv pip install` targets the setup-python interpreter below.
       UV_SYSTEM_PYTHON: '1'
@@ -351,6 +352,19 @@ jobs:
             echo "::error::No dependency manifest found (poetry.lock / Pipfile.lock / uv.lock / pdm.lock / requirements.txt / pyproject.toml). Required at qa/main."
             exit 1
           fi
+
+          # In delta mode a PR blocks only on vulns it adds. If it changes no
+          # file that can declare a dependency, head and base resolve to the
+          # same set, so it can add none. Nightly and push runs still audit.
+          # If git cannot list the changes, audit.
+          DEP_FILES='\.(txt|in|toml|cfg|lock)$|(^|/)(setup\.py|Pipfile)$'
+          if [ "$DELTA_ONLY" = "true" ] && [ "$EVENT" = "pull_request" ] && [ -n "${GITHUB_BASE_REF:-}" ] \
+             && CHANGED="$(git diff --name-only --no-renames "origin/$GITHUB_BASE_REF...HEAD")" \
+             && ! grep -qE "$DEP_FILES" <<< "$CHANGED"; then
+            echo "::notice::This PR changes no dependency file, so it cannot add a vulnerable dependency — skipping pip-audit."
+            exit 0
+          fi
+
           uv pip install pip-audit
 
           # Audit a project directory to JSON. pip-audit exits non-zero when it

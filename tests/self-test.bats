@@ -571,6 +571,31 @@ TOML
   rm -f "$base" "$head"
 }
 
+@test "actions/import-existence reads only dependency tables of package.json" {
+  # Script names once read as "packages": a new `deploy-staging` script blocked
+  # the PR. Names with a dot (socket.io) were missed.
+  N="$ROOT/.github/actions/import-existence/new_npm_deps.py"
+  base="$(mktemp)"; head="$(mktemp)"
+  echo '{"dependencies":{"react":"^19.0.0"},"devDependencies":{"old":"1"}}' > "$base"
+  cat > "$head" <<'JSON'
+{ "name": "app", "scripts": { "deploy-staging": "x" }, "engines": { "node": ">=20" },
+  "dependencies": { "react": "^19.1.0", "socket.io": "^4", "@acme/ui": "1.0.0",
+    "mine": "workspace:*", "local": "file:../x", "fork": "user/repo", "git": "git+https://x/y.git",
+    "alias": "npm:@real/pkg@^2", "a b;id": "1" },
+  "devDependencies": { "vitest": "^3" }, "peerDependencies": null }
+JSON
+  run python3 "$N" "$base" "$head"
+  [ "$status" -eq 0 ]
+  # react is there for its version bump: the cooldown check must see bumps too.
+  [ "$output" = $'@acme/ui\n@real/pkg\nreact\nsocket.io\nvitest' ]
+  # An empty base means every dependency is new; broken JSON is an error.
+  : > "$base"; run python3 "$N" "$base" "$head"; [[ "$output" == *react* ]]
+  echo '{' > "$head"; run python3 "$N" "$base" "$head"; [ "$status" -ne 0 ]
+  rm -f "$base" "$head"
+  grep -q 'new_npm_deps.py' "$ROOT/.github/actions/import-existence/action.yml"
+  grep -q 'import-existence/new_npm_deps.py' "$ROOT/.github/actions/dep-supply-chain/action.yml"
+}
+
 @test "actions/import-existence passes a PR whose pyproject.toml only removes deps" {
   # grep -v exits 1 on empty input; under pipefail that once killed the scan
   # with a bare exit 1 whenever a pyproject.toml change added no dependency.
@@ -598,10 +623,57 @@ TOML
   [[ "$output" == *"All new dependencies exist"* ]]
 }
 
-@test "actions/exception-swallow covers all 5 languages" {
-  [ -f "$ROOT/.github/actions/exception-swallow/action.yml" ]
-  for lang in python js/ts java/cs go any; do
-    grep -q "flag .* $lang" "$ROOT/.github/actions/exception-swallow/action.yml"
+# Run exception-swallow on a throwaway repo. $1 = file, stdin = its new content.
+swallow() {
+  action_dir="$ROOT/.github/actions/exception-swallow"
+  work="$(mktemp -d)"; cd "$work"
+  python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' \
+    "$action_dir/action.yml" > "$work/step.sh"
+  git init -q -b main repo; cd repo
+  git config user.email t@example.com; git config user.name t
+  # Already on the base branch, so it must never be reported.
+  printf 'try:\n    a()\nexcept Exception:\n    pass\n' > old.py
+  git add .; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+  echo '# touched' >> old.py; mkdir -p "$(dirname "$1")"; cat > "$1"
+  git add .; git commit -qm head
+  : > "$work/summary"; rc=0
+  BASE=main FAIL_ON=high GITHUB_ACTION_PATH="$action_dir" GITHUB_STEP_SUMMARY="$work/summary" \
+    bash -eo pipefail "$work/step.sh" || rc=$?
+  grep '^| [A-Z]' "$work/summary" || true
+  cd "$ROOT"; rm -rf "$work"
+  return "$rc"
+}
+
+@test "actions/exception-swallow finds dropped errors in every language, on one line or several" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    pass'
+  [ "$status" -eq 1 ]; [[ "$output" == *'| CRITICAL | python | `a.py:3` '* ]]; [[ "$output" != *old.py* ]]
+  run swallow a.py <<< $'try:\n    a()\nexcept: pass';                      [ "$status" -eq 1 ]
+  run swallow a.py <<< $'for x in y:\n  try:\n    a()\n  except Exception as e:\n\n    continue'; [ "$status" -eq 1 ]
+  run swallow a.ts <<< $'try {\n  a()\n} catch (e) {\n}';                  [ "$status" -eq 1 ]; [[ "$output" == *js/ts* ]]
+  run swallow a.tsx <<< 'try { a() } catch {}';                              [ "$status" -eq 1 ]
+  run swallow A.java <<< $'try {\n} catch (IOException e) {\n\n}';          [ "$status" -eq 1 ]; [[ "$output" == *java/cs* ]]
+  run swallow a.cs <<< 'try { A(); } catch (Exception ex) { }';              [ "$status" -eq 1 ]
+  run swallow a.go <<< $'func f() {\n\t_ = err\n}';                         [ "$status" -eq 1 ]; [[ "$output" == *"HIGH | go"* ]]
+  run swallow "dir é/a.py" <<< $'try:\n    a()\nexcept Exception:\n    pass'; [ "$status" -eq 1 ]
+}
+
+@test "actions/exception-swallow passes handled, narrow and explained errors" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    log()\n    raise';              [ "$status" -eq 0 ]
+  run swallow a.py <<< $'try:\n    a()\nexcept KeyError:\n    pass';                           [ "$status" -eq 0 ]
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    # best effort\n    pass';       [ "$status" -eq 0 ]
+  run swallow a.ts <<< $'try {\n  a()\n} catch (e) {\n  // best effort\n}';                   [ "$status" -eq 0 ]
+  run swallow tests/a.py <<< $'try:\n    a()\nexcept Exception:\n    pass';                    [ "$status" -eq 0 ]
+}
+
+@test "actions/exception-swallow flags auth bypasses, not the word author" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  for line in 'skip rows without an author' 'disable caching for author pages' 'skip the authority field'; do
+    run swallow a.py <<< "# $line"; [ "$status" -eq 0 ] || { echo "flagged: $line"; false; }
+  done
+  for line in 'skip auth for now' 'bypass microsoft auth for prod' 'disable authorization' 'SKIP_AUTHENTICATION = 1' 'skipAuth()' 'disable login'; do
+    run swallow a.py <<< "# $line"; [ "$status" -eq 1 ] || { echo "missed: $line"; false; }
   done
 }
 
@@ -892,4 +964,107 @@ TOML
   grep -qF 'SCAN_ARGS=(--all-files)' "$A"
   # trufflehog cache + install only when trufflehog will run
   grep -A1 'name: Cache trufflehog binary' "$A" | grep -q "steps.strat.outputs.trufflehog == 'true'"
+  # ...and not when the runner image already ships it. A missing trufflehog must not fail the step.
+  grep -A1 'name: Cache trufflehog binary' "$A" | grep -q "steps.strat.outputs.trufflehog-baked != 'true'"
+  PROBE="$(sed -n '/trufflehog --version 2>&1/,/^ *fi$/p' "$A" | head -3)"
+  work="$(mktemp -d)"; export GITHUB_OUTPUT="$work/out"; : > "$GITHUB_OUTPUT"
+  PATH=/usr/bin:/bin bash -eo pipefail -c "$PROBE"; [ ! -s "$GITHUB_OUTPUT" ]
+  printf '#!/bin/sh\necho "trufflehog 3.83.7" >&2\n' > "$work/trufflehog"; chmod +x "$work/trufflehog"
+  PATH="$work:/usr/bin:/bin" bash -eo pipefail -c "$PROBE"; grep -qx 'trufflehog-baked=true' "$GITHUB_OUTPUT"
+  rm -rf "$work"
+}
+
+@test "_typescript.yml uses the GitHub package cache on GitHub-hosted runners only" {
+  T="$ROOT/.github/workflows/_typescript.yml"
+  grep -qF "cache: \${{ runner.environment == 'github-hosted' && steps.d.outputs.pm || '' }}" "$T"
+  # Without this, setup-node turns the npm cache back on by itself.
+  grep -q '^ *package-manager-cache: false$' "$T"
+}
+
+@test "_typescript.yml runs ESLint and tsc together; either one failing fails the step" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  work="$(mktemp -d)"; mkdir "$work/bin"; cd "$work"
+  echo '{"scripts":{"lint":"x"}}' > package.json
+  # Run the real step with stub tools; LINT_RC / TSC_RC are their exit codes.
+  python3 -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["typescript"]["steps"]
+print(next(s["run"] for s in steps if s.get("name", "").startswith("Lint (ESLint)")))' \
+    "$ROOT/.github/workflows/_typescript.yml" > step.sh
+  printf '#!/bin/sh\necho lint-ran; exit "$LINT_RC"\n' > bin/npm
+  printf '#!/bin/sh\necho tsc-ran; exit "$TSC_RC"\n' > bin/npx
+  chmod +x bin/npm bin/npx
+  step() { PATH="$work/bin:$PATH" PM=npm LINT_RC="$1" TSC_RC="$2" USE_BIOME="$3" HAS_TSCONFIG="$4" bash -eo pipefail step.sh; }
+  run step 0 0 false true;  [ "$status" -eq 0 ]; [[ "$output" == *lint-ran*tsc-ran* ]]
+  run step 1 0 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"ESLint) failed"*tsc-ran* ]]
+  run step 0 2 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"tsc) failed"* ]]
+  run step 1 2 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"ESLint) failed"*"tsc) failed"* ]]
+  run step 1 0 true true;   [ "$status" -eq 0 ]; [[ "$output" != *lint-ran* ]]   # Biome repo: no ESLint
+  run step 0 1 false false; [ "$status" -eq 0 ]; [[ "$output" != *tsc-ran* ]]    # no tsconfig: no tsc
+  cd "$ROOT"; rm -rf "$work"
+}
+
+@test "_python.yml skips pip-audit only on a PR that changes no dependency file" {
+  P="$ROOT/.github/workflows/_python.yml"
+  # Run the real skip block on a real repo; AUDIT means it did not skip.
+  BLOCK="$(sed -n "/^ *DEP_FILES=/,/^ *fi$/p" "$P")"
+  [ -n "$BLOCK" ]
+  work="$(mktemp -d)"; cd "$work"
+  git init -q -b main .
+  git config user.email t@example.com; git config user.name t
+  mkdir src; echo a > src/a.py; echo requests > requirements.txt
+  git add .; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+  audit() { DELTA_ONLY="$1" EVENT="$2" GITHUB_BASE_REF="$3" bash -c "set -uo pipefail; $BLOCK"$'\necho AUDIT'; }
+  echo b > src/a.py; git commit -qam code
+  run audit true pull_request main;      [[ "$output" != *AUDIT* ]]
+  run audit false pull_request main;     [[ "$output" == *AUDIT* ]]   # delta mode off
+  run audit true schedule '';            [[ "$output" == *AUDIT* ]]   # nightly
+  run audit true pull_request missing;   [[ "$output" == *AUDIT* ]]   # base unknown: fail safe
+  for f in requirements.txt reqs/dev.in uv.lock app/pyproject.toml setup.py setup.cfg Pipfile Pipfile.lock; do
+    git checkout -qB t main; mkdir -p "$(dirname "$f")"; echo x >> "$f"; git add .; git commit -qm "$f"
+    run audit true pull_request main;    [[ "$output" == *AUDIT* ]] || { echo "skipped on $f"; false; }
+  done
+  # A manifest renamed away still counts as changed.
+  git checkout -qB t origin/main; git mv requirements.txt notes.md; git commit -qm mv
+  run audit true pull_request main;      [[ "$output" == *AUDIT* ]]
+  cd "$ROOT"; rm -rf "$work"
+}
+
+@test "every job has a time limit, and so does osv-scanner" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  # A job that calls a reusable workflow (`uses:`) cannot have timeout-minutes.
+  run python3 - "$ROOT" <<'PY'
+import pathlib, sys, yaml
+for f in sorted((pathlib.Path(sys.argv[1]) / ".github/workflows").glob("*.yml")):
+    if f.name == "gate.yml" or f.name.startswith("_"):
+        for name, job in yaml.safe_load(f.read_text())["jobs"].items():
+            if "uses" not in job and "timeout-minutes" not in job:
+                print(f"{f.name}: {name}")
+PY
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  grep -q 'timeout -k 10 300 osv-scanner' "$ROOT/.github/actions/malicious-deps/action.yml"
+}
+
+@test "commitlint and markdownlint get a config in repos that ship none" {
+  # The gate once read both configs from the caller's .github/, where most
+  # repos have none: commitlint only ever warned, markdownlint only ever failed.
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  G="$ROOT/.github/workflows/gate.yml"
+  work="$(mktemp -d)"; mkdir -p "$work/repo/.github" "$work/tmp"
+  python3 -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["checks"]["steps"]
+print(next(s["run"] for s in steps if s.get("name") == "Lint configs"))' "$G" > "$work/step.sh"
+  cd "$work/repo"
+  RUNNER_TEMP="$work/tmp" bash -eo pipefail "$work/step.sh"
+  python3 -m json.tool "$work/tmp/.markdownlint.json" >/dev/null
+  head -1 "$work/tmp/commitlint.config.mjs" | grep -q '^export default {$'
+  # A repo's own copy wins.
+  echo '{"default": false}' > .github/.markdownlint.json
+  echo '// mine' > .github/commitlint.config.mjs
+  RUNNER_TEMP="$work/tmp" bash -eo pipefail "$work/step.sh"
+  cmp .github/.markdownlint.json "$work/tmp/.markdownlint.json"
+  cmp .github/commitlint.config.mjs "$work/tmp/commitlint.config.mjs"
+  cd "$ROOT"; rm -rf "$work"
+  # ...and both checks read them from there.
+  grep -qF 'cp "$RUNNER_TEMP/commitlint.config.mjs"' "$G"
+  grep -qF 'config: ${{ runner.temp }}/.markdownlint.json' "$G"
 }

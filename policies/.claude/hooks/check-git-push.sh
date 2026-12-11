@@ -15,10 +15,10 @@ esac
 
 # Any committed but-unpushed changes that touch sensitive files?
 # shellcheck disable=SC1083 # @{u} is git upstream-tracking syntax, not a brace expansion
-if git log --oneline @{u}..HEAD 2>/dev/null | grep -q .; then
+if [ -n "$(git log --oneline @{u}..HEAD 2>/dev/null)" ]; then
   # shellcheck disable=SC1083
   changed=$(git diff --name-only @{u}..HEAD 2>/dev/null)
-  if echo "$changed" | grep -qE '(\.env|credentials|token\.|\.pem|\.key|firebase|secret)'; then
+  if grep -qE '(\.env|credentials|token\.|\.pem|\.key|firebase|secret)' <<< "$changed"; then
     echo "::warning::Local commits touch sensitive file patterns. Review before pushing." >&2
   fi
 fi

@@ -38,7 +38,7 @@ Adds on top of `dev`:
 | typo-check | Documentation typos |
 | identity-check | **Hard fail** at qa/uat (no soft) |
 | Lang security | Bandit / Semgrep / SpotBugs / govulncheck |
-| Lang dep-vulns | pip-audit / npm audit / OWASP Dep-Check. Blocks only vulns *introduced* by the PR that have a fix available; inherited or unpatchable vulns are advisory (tunable via `vuln-delta-only` / `vuln-block-unfixable`) |
+| Lang dep-vulns | pip-audit / npm audit / OWASP Dep-Check. Blocks only vulns *introduced* by the PR that have a fix available; inherited or unpatchable vulns are advisory (tunable via `vuln-delta-only` / `vuln-block-unfixable`). pip-audit is skipped on a PR that changes no dependency file |
 | License compliance | Trivy-detected dependency licenses vs policy: DENY strong/network copyleft (GPL/AGPL/SSPL/…), WARN weak copyleft (LGPL/EPL/…), ALLOW permissive. Warn by default (`license-enforcement: fail` to block); reviewed exceptions in `.attri-dev-kit-license-allowlist` |
 | Log hygiene (PR) | Changed lines: HIGH = secret/PII used as a value inside a log/print call; MEDIUM = stray debug print. Diff-scoped, warn by default (`log-hygiene-enforcement: fail` to block on HIGH) |
 | Vuln prioritization | Ranks dependency CVEs by real-world exploitability: 🔴 CISA KEV (actively exploited), 🟠 EPSS ≥ threshold, ⚪ rest. Warn by default; `vuln-prioritize-enforcement: fail` blocks per `vuln-prioritize-fail-on` (kev/epss/both) |

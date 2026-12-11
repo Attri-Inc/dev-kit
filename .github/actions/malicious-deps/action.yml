@@ -57,8 +57,14 @@ runs:
         fi
 
         # OSV-Scanner exits non-zero when it finds anything; capture JSON regardless.
-        osv-scanner \
-          --format json --recursive --skip-git "${SCAN_PATH}" > osv.json 2>/dev/null || true
+        # The time limit is for a hung scan: one held a runner for 6 hours.
+        RC=0
+        timeout -k 10 300 osv-scanner \
+          --format json --recursive --skip-git "${SCAN_PATH}" > osv.json 2>/dev/null || RC=$?
+        if [ "$RC" -eq 124 ] || [ "$RC" -eq 137 ]; then
+          echo "::warning::malicious-deps: osv-scanner ran over 5 minutes and was stopped — dependencies were NOT checked this run (fail-open)."
+          exit 0
+        fi
 
         if [ ! -s osv.json ]; then
           echo "::notice::malicious-deps: no OSV output (no recognized lockfiles?) — skipping."
