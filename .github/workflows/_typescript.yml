@@ -157,7 +157,7 @@ jobs:
       - name: Setup pnpm
         if: steps.d.outputs.pm == 'pnpm'
         uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
           # GitHub-hosted only. From a self-hosted pool this cache costs more
