@@ -57,10 +57,18 @@ runs:
         }
 
         # ── min-release-age: newly-added npm deps (package.json) ──
-        NPM_NEW="$(git diff "origin/${BASE}...HEAD" -- 'package.json' '**/package.json' 2>/dev/null \
-          | grep -E '^\+\s*"' | grep -vE '^\+\+\+' \
-          | grep -oE '"@?[a-z0-9._-]+(/[a-z0-9._-]+)?"\s*:' | tr -d '":' | sed 's/[[:space:]]//g' \
-          | grep -ivE '^(name|version|description|main|scripts|repository|author|license|engines|keywords|files|workspaces|type|private)$' | sort -u || true)"
+        NPM_NEW=""
+        MERGE_BASE="$(git merge-base "origin/${BASE}" HEAD 2>/dev/null || echo "origin/${BASE}")"
+        while IFS= read -r manifest; do
+          [ -f "$manifest" ] || continue   # deleted in this PR: nothing new
+          if added="$(python3 "${GITHUB_ACTION_PATH}/../import-existence/new_npm_deps.py" \
+              <(git show "${MERGE_BASE}:${manifest}" 2>/dev/null) "$manifest")"; then
+            NPM_NEW+="$added"$'\n'
+          else
+            echo "::warning::dep-supply-chain: could not parse ${manifest} — skipping it (fail-open)."
+          fi
+        done < <(git diff --name-only "origin/${BASE}...HEAD" -- 'package.json' '**/package.json' 2>/dev/null)
+        NPM_NEW="$(sort -u <<< "$NPM_NEW")"
         for pkg in $NPM_NEW; do
           [ -z "$pkg" ] && continue
           http=$(curl -sS -m 8 -o /tmp/npm.json -w '%{http_code}' "https://registry.npmjs.org/${pkg}" 2>/dev/null || echo 000)

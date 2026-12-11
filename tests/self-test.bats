@@ -571,6 +571,31 @@ TOML
   rm -f "$base" "$head"
 }
 
+@test "actions/import-existence reads only dependency tables of package.json" {
+  # Script names once read as "packages": a new `deploy-staging` script blocked
+  # the PR. Names with a dot (socket.io) were missed.
+  N="$ROOT/.github/actions/import-existence/new_npm_deps.py"
+  base="$(mktemp)"; head="$(mktemp)"
+  echo '{"dependencies":{"react":"^19.0.0"},"devDependencies":{"old":"1"}}' > "$base"
+  cat > "$head" <<'JSON'
+{ "name": "app", "scripts": { "deploy-staging": "x" }, "engines": { "node": ">=20" },
+  "dependencies": { "react": "^19.1.0", "socket.io": "^4", "@acme/ui": "1.0.0",
+    "mine": "workspace:*", "local": "file:../x", "fork": "user/repo", "git": "git+https://x/y.git",
+    "alias": "npm:@real/pkg@^2", "a b;id": "1" },
+  "devDependencies": { "vitest": "^3" }, "peerDependencies": null }
+JSON
+  run python3 "$N" "$base" "$head"
+  [ "$status" -eq 0 ]
+  # react is there for its version bump: the cooldown check must see bumps too.
+  [ "$output" = $'@acme/ui\n@real/pkg\nreact\nsocket.io\nvitest' ]
+  # An empty base means every dependency is new; broken JSON is an error.
+  : > "$base"; run python3 "$N" "$base" "$head"; [[ "$output" == *react* ]]
+  echo '{' > "$head"; run python3 "$N" "$base" "$head"; [ "$status" -ne 0 ]
+  rm -f "$base" "$head"
+  grep -q 'new_npm_deps.py' "$ROOT/.github/actions/import-existence/action.yml"
+  grep -q 'import-existence/new_npm_deps.py' "$ROOT/.github/actions/dep-supply-chain/action.yml"
+}
+
 @test "actions/import-existence passes a PR whose pyproject.toml only removes deps" {
   # grep -v exits 1 on empty input; under pipefail that once killed the scan
   # with a bare exit 1 whenever a pyproject.toml change added no dependency.

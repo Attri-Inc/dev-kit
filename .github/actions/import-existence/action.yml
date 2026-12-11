@@ -120,14 +120,12 @@ runs:
         # ── npm ───────────────────────────────────────────────────────
         NPM_CHANGED=$(git diff --name-only "origin/${BASE}...HEAD" -- 'package.json' 2>/dev/null || true)
         if [ -n "$NPM_CHANGED" ]; then
-          set +o pipefail
-          NEW_NPM_PKGS=$(git diff "origin/${BASE}...HEAD" -- 'package.json' 2>/dev/null \
-            | grep -E '^\+\s*"' | grep -ivE '^\+\+\+' \
-            | grep -ivE '"(name|version|description|main|scripts|repository|author|license|engines|keywords|files|workspaces|type)"' \
-            | grep -oE '"@?[a-z0-9_-]+(/[a-z0-9_-]+)?":' \
-            | tr -d '":' \
-            | sort -u)
-          set -o pipefail
+          MERGE_BASE=$(git merge-base "origin/${BASE}" HEAD 2>/dev/null || echo "origin/${BASE}")
+          NEW_NPM_PKGS=""
+          if [ -f package.json ] && ! NEW_NPM_PKGS=$(python3 "${GITHUB_ACTION_PATH}/new_npm_deps.py" \
+              <(git show "${MERGE_BASE}:package.json" 2>/dev/null) package.json); then
+            echo "::warning::Could not parse package.json for new dependencies — skipping it (fail-open)."
+          fi
           for pkg in $NEW_NPM_PKGS; do
             [ -z "$pkg" ] && continue
             # npm registry GET (no auth needed for public packages). As with
