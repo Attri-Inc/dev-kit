@@ -900,3 +900,25 @@ TOML
   # Without this, setup-node turns the npm cache back on by itself.
   grep -q '^ *package-manager-cache: false$' "$T"
 }
+
+@test "_typescript.yml runs ESLint and tsc together; either one failing fails the step" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  work="$(mktemp -d)"; mkdir "$work/bin"; cd "$work"
+  echo '{"scripts":{"lint":"x"}}' > package.json
+  # Run the real step with stub tools; LINT_RC / TSC_RC are their exit codes.
+  python3 -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["typescript"]["steps"]
+print(next(s["run"] for s in steps if s.get("name", "").startswith("Lint (ESLint)")))' \
+    "$ROOT/.github/workflows/_typescript.yml" > step.sh
+  printf '#!/bin/sh\necho lint-ran; exit "$LINT_RC"\n' > bin/npm
+  printf '#!/bin/sh\necho tsc-ran; exit "$TSC_RC"\n' > bin/npx
+  chmod +x bin/npm bin/npx
+  step() { PATH="$work/bin:$PATH" PM=npm LINT_RC="$1" TSC_RC="$2" USE_BIOME="$3" HAS_TSCONFIG="$4" bash -eo pipefail step.sh; }
+  run step 0 0 false true;  [ "$status" -eq 0 ]; [[ "$output" == *lint-ran*tsc-ran* ]]
+  run step 1 0 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"ESLint) failed"*tsc-ran* ]]
+  run step 0 2 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"tsc) failed"* ]]
+  run step 1 2 false true;  [ "$status" -eq 1 ]; [[ "$output" == *"ESLint) failed"*"tsc) failed"* ]]
+  run step 1 0 true true;   [ "$status" -eq 0 ]; [[ "$output" != *lint-ran* ]]   # Biome repo: no ESLint
+  run step 0 1 false false; [ "$status" -eq 0 ]; [[ "$output" != *tsc-ran* ]]    # no tsconfig: no tsc
+  cd "$ROOT"; rm -rf "$work"
+}
