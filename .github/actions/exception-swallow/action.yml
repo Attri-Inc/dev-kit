@@ -36,7 +36,7 @@ runs:
           || true
 
         # Get only added lines (lines starting with "+", excluding +++ headers)
-        DIFF=$(git diff "origin/${BASE}...HEAD" --unified=0 -- \
+        DIFF=$(git -c core.quotePath=false diff "origin/${BASE}...HEAD" --unified=0 -- \
           '*.py' '*.js' '*.jsx' '*.ts' '*.tsx' '*.go' '*.java' '*.cs' '*.rb' \
           ':(exclude)tests/**' ':(exclude)test/**' ':(exclude)*_test.go' ':(exclude)*.test.*' ':(exclude)*.spec.*' \
           2>/dev/null || echo "")
@@ -64,23 +64,13 @@ runs:
         # Walk added lines only
         ADDED=$(echo "$DIFF" | grep -E '^\+' | grep -ivE '^\+\+\+' || true)
 
-        # Python — bare except: pass / Exception: pass / return None
-        while IFS= read -r line; do
-          [ -z "$line" ] && continue
-          flag CRITICAL python "$(echo "$line" | sed 's/^\+//; s/^[[:space:]]*//' | head -c 100)"
-        done < <(echo "$ADDED" | grep -E '^\+\s*except\s*:?\s*(Exception|BaseException)?\s*:\s*(pass|return\s*None?|continue)$')
-
-        # JS/TS — catch with empty body, or catch (_) {}
-        while IFS= read -r line; do
-          [ -z "$line" ] && continue
-          flag CRITICAL js/ts "$(echo "$line" | sed 's/^\+//; s/^[[:space:]]*//' | head -c 100)"
-        done < <(echo "$ADDED" | grep -E '^\+.*catch\s*\(\s*[_a-zA-Z0-9]*\s*\)\s*\{\s*\}|^\+.*catch\s*\{\s*\}')
-
-        # Java/C# — catch with empty body
-        while IFS= read -r line; do
-          [ -z "$line" ] && continue
-          flag CRITICAL java/cs "$(echo "$line" | sed 's/^\+//; s/^[[:space:]]*//' | head -c 100)"
-        done < <(echo "$ADDED" | grep -E '^\+.*catch\s*\([^)]*\)\s*\{\s*\}')
+        # Python / JS / TS / Java / C# — a handler that does nothing. Assigned
+        # first, so a crash in the script fails the step instead of passing it.
+        SWALLOWED="$(python3 "${GITHUB_ACTION_PATH}/find_swallowed.py" <<< "$DIFF")"
+        while IFS=$'\t' read -r lang where code; do
+          [ -z "$lang" ] && continue
+          flag CRITICAL "$lang" "\`$where\` $code"
+        done <<< "$SWALLOWED"
 
         # Go — discarded error: _ = err / err = nil after check
         while IFS= read -r line; do
@@ -88,11 +78,12 @@ runs:
           flag HIGH go "$(echo "$line" | sed 's/^\+//; s/^[[:space:]]*//' | head -c 100)"
         done < <(echo "$ADDED" | grep -E '^\+\s*_\s*=\s*err\s*$')
 
-        # Auth-bypass markers (any language) — extracted from real audit findings
+        # Auth-bypass markers (any language) — extracted from real audit findings.
+        # The tail after `auth` keeps auth/authz/authorize but not author/authority.
         while IFS= read -r line; do
           [ -z "$line" ] && continue
           flag CRITICAL any "AUTH-BYPASS PHRASE: $(echo "$line" | sed 's/^\+//; s/^[[:space:]]*//' | head -c 100)"
-        done < <(echo "$ADDED" | grep -iE '^\+.*((bypass|skip|disable|temporarily disable).*(auth|mfa|verification|sso|login)|admin.*disabled|set.*admin.*=.*true|isAdmin.*=.*true|allow_unauthenticated)')
+        done < <(echo "$ADDED" | grep -iE '^\+.*((bypass|skip|disable|temporarily disable).*(auth($|[^o]|o[^r]|ori[sz])|mfa|verification|sso|login)|admin.*disabled|set.*admin.*=.*true|isAdmin.*=.*true|allow_unauthenticated)')
 
         # Hardcoded test/debug flags in non-test code
         while IFS= read -r line; do
@@ -108,9 +99,9 @@ runs:
             echo "|---|---|---|"
             printf '%s' "$REPORT"
             echo ""
-            echo "**Why this matters:** AI commonly generates \`except: pass\` / empty \`catch\` / explicit auth-bypass patterns when 'fixing' code. Real example: \`b-h-knowledge-bot-fe\` shipped 3 commits 'bypassing microsoft auth for prod' (#18, #19, #21) — every check passed."
+            echo "**Why this matters:** AI commonly generates \`except: pass\` / empty \`catch\` / explicit auth-bypass patterns when 'fixing' code. Real example: a production repo shipped 3 commits 'bypassing microsoft auth for prod' — every check passed."
             echo ""
-            echo "**Action:** handle the exception explicitly (log + propagate, log + circuit-break, or remove the try entirely). If it's intentional, add a comment explaining WHY and the gate will allow it on next iteration."
+            echo "**Action:** handle the exception explicitly (log + propagate, log + circuit-break, or remove the try entirely). If an empty handler is intentional, put a comment inside it that says why, and the gate allows it."
           } >> "$GITHUB_STEP_SUMMARY"
 
           should_fail=false

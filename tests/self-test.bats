@@ -598,10 +598,57 @@ TOML
   [[ "$output" == *"All new dependencies exist"* ]]
 }
 
-@test "actions/exception-swallow covers all 5 languages" {
-  [ -f "$ROOT/.github/actions/exception-swallow/action.yml" ]
-  for lang in python js/ts java/cs go any; do
-    grep -q "flag .* $lang" "$ROOT/.github/actions/exception-swallow/action.yml"
+# Run exception-swallow on a throwaway repo. $1 = file, stdin = its new content.
+swallow() {
+  action_dir="$ROOT/.github/actions/exception-swallow"
+  work="$(mktemp -d)"; cd "$work"
+  python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' \
+    "$action_dir/action.yml" > "$work/step.sh"
+  git init -q -b main repo; cd repo
+  git config user.email t@example.com; git config user.name t
+  # Already on the base branch, so it must never be reported.
+  printf 'try:\n    a()\nexcept Exception:\n    pass\n' > old.py
+  git add .; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+  echo '# touched' >> old.py; mkdir -p "$(dirname "$1")"; cat > "$1"
+  git add .; git commit -qm head
+  : > "$work/summary"; rc=0
+  BASE=main FAIL_ON=high GITHUB_ACTION_PATH="$action_dir" GITHUB_STEP_SUMMARY="$work/summary" \
+    bash -eo pipefail "$work/step.sh" || rc=$?
+  grep '^| [A-Z]' "$work/summary" || true
+  cd "$ROOT"; rm -rf "$work"
+  return "$rc"
+}
+
+@test "actions/exception-swallow finds dropped errors in every language, on one line or several" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    pass'
+  [ "$status" -eq 1 ]; [[ "$output" == *'| CRITICAL | python | `a.py:3` '* ]]; [[ "$output" != *old.py* ]]
+  run swallow a.py <<< $'try:\n    a()\nexcept: pass';                      [ "$status" -eq 1 ]
+  run swallow a.py <<< $'for x in y:\n  try:\n    a()\n  except Exception as e:\n\n    continue'; [ "$status" -eq 1 ]
+  run swallow a.ts <<< $'try {\n  a()\n} catch (e) {\n}';                  [ "$status" -eq 1 ]; [[ "$output" == *js/ts* ]]
+  run swallow a.tsx <<< 'try { a() } catch {}';                              [ "$status" -eq 1 ]
+  run swallow A.java <<< $'try {\n} catch (IOException e) {\n\n}';          [ "$status" -eq 1 ]; [[ "$output" == *java/cs* ]]
+  run swallow a.cs <<< 'try { A(); } catch (Exception ex) { }';              [ "$status" -eq 1 ]
+  run swallow a.go <<< $'func f() {\n\t_ = err\n}';                         [ "$status" -eq 1 ]; [[ "$output" == *"HIGH | go"* ]]
+  run swallow "dir é/a.py" <<< $'try:\n    a()\nexcept Exception:\n    pass'; [ "$status" -eq 1 ]
+}
+
+@test "actions/exception-swallow passes handled, narrow and explained errors" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    log()\n    raise';              [ "$status" -eq 0 ]
+  run swallow a.py <<< $'try:\n    a()\nexcept KeyError:\n    pass';                           [ "$status" -eq 0 ]
+  run swallow a.py <<< $'try:\n    a()\nexcept Exception:\n    # best effort\n    pass';       [ "$status" -eq 0 ]
+  run swallow a.ts <<< $'try {\n  a()\n} catch (e) {\n  // best effort\n}';                   [ "$status" -eq 0 ]
+  run swallow tests/a.py <<< $'try:\n    a()\nexcept Exception:\n    pass';                    [ "$status" -eq 0 ]
+}
+
+@test "actions/exception-swallow flags auth bypasses, not the word author" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  for line in 'skip rows without an author' 'disable caching for author pages' 'skip the authority field'; do
+    run swallow a.py <<< "# $line"; [ "$status" -eq 0 ] || { echo "flagged: $line"; false; }
+  done
+  for line in 'skip auth for now' 'bypass microsoft auth for prod' 'disable authorization' 'SKIP_AUTHENTICATION = 1' 'skipAuth()' 'disable login'; do
+    run swallow a.py <<< "# $line"; [ "$status" -eq 1 ] || { echo "missed: $line"; false; }
   done
 }
 
