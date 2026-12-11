@@ -964,6 +964,14 @@ swallow() {
   grep -qF 'SCAN_ARGS=(--all-files)' "$A"
   # trufflehog cache + install only when trufflehog will run
   grep -A1 'name: Cache trufflehog binary' "$A" | grep -q "steps.strat.outputs.trufflehog == 'true'"
+  # ...and not when the runner image already ships it. A missing trufflehog must not fail the step.
+  grep -A1 'name: Cache trufflehog binary' "$A" | grep -q "steps.strat.outputs.trufflehog-baked != 'true'"
+  PROBE="$(sed -n '/trufflehog --version 2>&1/,/^ *fi$/p' "$A" | head -3)"
+  work="$(mktemp -d)"; export GITHUB_OUTPUT="$work/out"; : > "$GITHUB_OUTPUT"
+  PATH=/usr/bin:/bin bash -eo pipefail -c "$PROBE"; [ ! -s "$GITHUB_OUTPUT" ]
+  printf '#!/bin/sh\necho "trufflehog 3.83.7" >&2\n' > "$work/trufflehog"; chmod +x "$work/trufflehog"
+  PATH="$work:/usr/bin:/bin" bash -eo pipefail -c "$PROBE"; grep -qx 'trufflehog-baked=true' "$GITHUB_OUTPUT"
+  rm -rf "$work"
 }
 
 @test "_typescript.yml uses the GitHub package cache on GitHub-hosted runners only" {
