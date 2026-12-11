@@ -963,3 +963,28 @@ PY
   [ "$status" -eq 0 ] && [ -z "$output" ]
   grep -q 'timeout -k 10 300 osv-scanner' "$ROOT/.github/actions/malicious-deps/action.yml"
 }
+
+@test "commitlint and markdownlint get a config in repos that ship none" {
+  # The gate once read both configs from the caller's .github/, where most
+  # repos have none: commitlint only ever warned, markdownlint only ever failed.
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  G="$ROOT/.github/workflows/gate.yml"
+  work="$(mktemp -d)"; mkdir -p "$work/repo/.github" "$work/tmp"
+  python3 -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["checks"]["steps"]
+print(next(s["run"] for s in steps if s.get("name") == "Lint configs"))' "$G" > "$work/step.sh"
+  cd "$work/repo"
+  RUNNER_TEMP="$work/tmp" bash -eo pipefail "$work/step.sh"
+  python3 -m json.tool "$work/tmp/.markdownlint.json" >/dev/null
+  head -1 "$work/tmp/commitlint.config.mjs" | grep -q '^export default {$'
+  # A repo's own copy wins.
+  echo '{"default": false}' > .github/.markdownlint.json
+  echo '// mine' > .github/commitlint.config.mjs
+  RUNNER_TEMP="$work/tmp" bash -eo pipefail "$work/step.sh"
+  cmp .github/.markdownlint.json "$work/tmp/.markdownlint.json"
+  cmp .github/commitlint.config.mjs "$work/tmp/commitlint.config.mjs"
+  cd "$ROOT"; rm -rf "$work"
+  # ...and both checks read them from there.
+  grep -qF 'cp "$RUNNER_TEMP/commitlint.config.mjs"' "$G"
+  grep -qF 'config: ${{ runner.temp }}/.markdownlint.json' "$G"
+}

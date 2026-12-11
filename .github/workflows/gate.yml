@@ -503,6 +503,45 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
 
+      # This job has the CALLER's repo checked out, so the kit's own lint
+      # configs are not on disk: write them out. A repo's own copy wins.
+      - name: Lint configs
+        shell: bash
+        run: |
+          if [ -f .github/commitlint.config.mjs ]; then
+            cp .github/commitlint.config.mjs "$RUNNER_TEMP/commitlint.config.mjs"
+          else
+            cat > "$RUNNER_TEMP/commitlint.config.mjs" <<'EOF'
+          export default {
+            extends: ['@commitlint/config-conventional'],
+            rules: {
+              'type-enum': [2, 'always', [
+                'feat', 'fix', 'docs', 'style', 'refactor', 'perf',
+                'test', 'build', 'ci', 'chore', 'revert', 'security'
+              ]],
+              'subject-case': [2, 'never', ['upper-case', 'pascal-case', 'start-case']],
+              'subject-empty': [2, 'never'],
+              'subject-full-stop': [2, 'never', '.'],
+              'header-max-length': [2, 'always', 100],
+              'body-max-line-length': [1, 'always', 200]
+            }
+          };
+          EOF
+          fi
+          if [ -f .github/.markdownlint.json ]; then
+            cp .github/.markdownlint.json "$RUNNER_TEMP/.markdownlint.json"
+          else
+            cat > "$RUNNER_TEMP/.markdownlint.json" <<'EOF'
+          {
+            "default": true,
+            "MD013": false,
+            "MD024": { "siblings_only": true },
+            "MD033": false,
+            "MD041": false
+          }
+          EOF
+          fi
+
       # ── Workflow lint ──
       # Runs the binary directly: preinstalled on self-hosted runner images,
       # downloaded on the GitHub-hosted fallback. actionlint's output appears
@@ -599,7 +638,7 @@ jobs:
           # stays clean for stack detection and file scanners.
           CL_DIR="$(mktemp -d)"
           trap 'rm -rf "${CL_DIR}"' EXIT
-          cp .github/commitlint.config.mjs "${CL_DIR}/commitlint.config.mjs"
+          cp "$RUNNER_TEMP/commitlint.config.mjs" "${CL_DIR}/commitlint.config.mjs"
 
           # Self-hosted runner images preinstall commitlint at a fixed prefix.
           if [ -d /opt/commitlint/node_modules/@commitlint/config-conventional ]; then
@@ -633,7 +672,7 @@ jobs:
         uses: DavidAnson/markdownlint-cli2-action@v24
         with:
           globs: '**/*.md'
-          config: .github/.markdownlint.json
+          config: ${{ runner.temp }}/.markdownlint.json
         continue-on-error: true
       - name: Typo check
         if: ${{ !cancelled() && needs.detect.outputs.run-medium == 'true' }}
