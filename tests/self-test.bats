@@ -948,3 +948,18 @@ print(next(s["run"] for s in steps if s.get("name", "").startswith("Lint (ESLint
   run audit true pull_request main;      [[ "$output" == *AUDIT* ]]
   cd "$ROOT"; rm -rf "$work"
 }
+
+@test "every job has a time limit, and so does osv-scanner" {
+  python3 -c 'import yaml' 2>/dev/null || skip "PyYAML needed"
+  # A job that calls a reusable workflow (`uses:`) cannot have timeout-minutes.
+  run python3 - "$ROOT" <<'PY'
+import pathlib, sys, yaml
+for f in sorted((pathlib.Path(sys.argv[1]) / ".github/workflows").glob("*.yml")):
+    if f.name == "gate.yml" or f.name.startswith("_"):
+        for name, job in yaml.safe_load(f.read_text())["jobs"].items():
+            if "uses" not in job and "timeout-minutes" not in job:
+                print(f"{f.name}: {name}")
+PY
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  grep -q 'timeout -k 10 300 osv-scanner' "$ROOT/.github/actions/malicious-deps/action.yml"
+}

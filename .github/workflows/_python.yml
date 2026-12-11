@@ -96,6 +96,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.test-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       # `uv pip install` targets the setup-python interpreter below.
       UV_SYSTEM_PYTHON: '1'

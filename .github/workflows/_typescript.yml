@@ -59,6 +59,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.test-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       FIRST: ${{ strategy.job-index == 0 }}
     steps:

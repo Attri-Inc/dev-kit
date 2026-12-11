@@ -324,6 +324,7 @@ jobs:
   detect:
     name: Detect stack
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
       kit-skip: ${{ steps.skip.outputs.skip }}
@@ -495,6 +496,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.kit-skip == 'false'
     runs-on: ${{ needs.detect.outputs.runner }}
+    timeout-minutes: 30
     env:
       IS_PR: ${{ github.event_name == 'pull_request' }}
     steps:
@@ -864,6 +866,7 @@ jobs:
     # ListCommits call fails with "Resource not accessible by integration".
     if: ${{ needs.detect.outputs.run-supply-chain == 'true' && needs.detect.outputs.kit-skip == 'false' && !github.event.repository.private && (inputs.attestation-frequency == 'per-commit' || github.event_name == 'schedule') }}
     runs-on: ${{ needs.detect.outputs.runner }}
+    timeout-minutes: 30
     permissions:
       security-events: write
       id-token: write
@@ -889,6 +892,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.run-supply-chain == 'true' && needs.detect.outputs.kit-skip == 'false' && (inputs.attestation-frequency == 'per-commit' || github.event_name == 'schedule')
     runs-on: ${{ needs.detect.outputs.runner }}
+    timeout-minutes: 60
     environment: ${{ needs.detect.outputs.tier == 'main' && 'production' || '' }}
     permissions:
       id-token: write
@@ -973,6 +977,7 @@ jobs:
       - shell
       - csharp
     runs-on: ${{ needs.detect.outputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 10
     permissions:
       actions: read   # the Chat alert reads which jobs/steps failed
       contents: read

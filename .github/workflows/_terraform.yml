@@ -40,6 +40,7 @@ jobs:
   terraform:
     name: fmt, validate, lint, IaC scans
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
@@ -173,6 +174,7 @@ jobs:
     name: terraform plan (remote state)
     if: inputs.enable-plan == true
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
     permissions:
       id-token: write
       contents: read

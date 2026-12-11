@@ -40,6 +40,7 @@ jobs:
   java:
     name: Lint, SpotBugs, deps, tests
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
     steps:
       # fetch-depth: 0 so the diff-coverage gate can find the PR merge-base.
       - uses: actions/checkout@v7
